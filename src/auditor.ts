@@ -48,7 +48,17 @@ export function lintPackageJson(content: string, fileLabel = "package.json"): Fi
     }
   }
 
-  if (!pkg.engines) {
+    if (pkg.dependencies && typeof pkg.dependencies === "object") {
+    for (const dep of Object.keys(pkg.dependencies as Record<string, string>)) {
+      if (/^(?:eslint|prettier|vitest|jest|typescript|ts-node|@types/)/.test(dep)) {
+        findings.push({ file: fileLabel, line: 1, rule: "DEP006-DEVTOOL-IN-PROD-DEPS", severity: "medium", message: `Build/test tool "${dep}" is listed under production dependencies instead of devDependencies.`, fix: `Move "${dep}" to devDependencies to shrink production install footprint and attack surface.` });
+      }
+    }
+  }
+  if (!pkg.license) {
+    findings.push({ file: fileLabel, line: 1, rule: "DEP007-MISSING-LICENSE-FIELD", severity: "low", message: "package.json omits license field, causing compliance ambiguity.", fix: 'Specify a valid SPDX license (e.g. "MIT" or "UNLICENSED").' });
+  }
+if (!pkg.engines) {
     findings.push({ file: fileLabel, line: 1, rule: "DEP005-MISSING-ENGINES-FIELD", severity: "low", message: "package.json omits engines.node, risking runtime mismatches across CI and production.", fix: 'Add "engines": { "node": ">=18.0.0" } to package.json.' });
   }
 

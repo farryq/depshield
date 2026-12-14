@@ -1,6 +1,6 @@
 {
   "name": "@farryq/depshield",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-dependency local package.json & npm supply-chain security auditor — catches wildcard/latest ranges, git/http tarball URLs, suspicious preinstall/postinstall scripts & typosquatting lookalikes in CI.",
   "type": "module",
   "license": "MIT",
