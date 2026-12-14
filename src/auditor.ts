@@ -50,7 +50,7 @@ export function lintPackageJson(content: string, fileLabel = "package.json"): Fi
 
     if (pkg.dependencies && typeof pkg.dependencies === "object") {
     for (const dep of Object.keys(pkg.dependencies as Record<string, string>)) {
-      if (/^(?:eslint|prettier|vitest|jest|typescript|ts-node|@types/)/.test(dep)) {
+      if (/^(?:eslint|prettier|vitest|jest|typescript|ts-node|@types\/)/.test(dep)) {
         findings.push({ file: fileLabel, line: 1, rule: "DEP006-DEVTOOL-IN-PROD-DEPS", severity: "medium", message: `Build/test tool "${dep}" is listed under production dependencies instead of devDependencies.`, fix: `Move "${dep}" to devDependencies to shrink production install footprint and attack surface.` });
       }
     }
