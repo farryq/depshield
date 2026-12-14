@@ -1,0 +1,19 @@
+{
+  "name": "@farryq/depshield",
+  "version": "0.1.0",
+  "description": "Zero-dependency local package.json & npm supply-chain security auditor — catches wildcard/latest ranges, git/http tarball URLs, suspicious preinstall/postinstall scripts & typosquatting lookalikes in CI.",
+  "type": "module",
+  "license": "MIT",
+  "author": "farryq",
+  "repository": { "type": "git", "url": "git+https://github.com/farryq/depshield.git" },
+  "homepage": "https://github.com/farryq/depshield#readme",
+  "bugs": { "url": "https://github.com/farryq/depshield/issues" },
+  "keywords": ["npm", "supply-chain", "package-json", "security", "devsecops", "sarif", "linter", "cli"],
+  "bin": { "depshield": "dist/cli.js" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": { "node": ">=18.0.0" },
+  "scripts": { "build": "tsup", "typecheck": "tsc --noEmit", "test": "vitest run" },
+  "devDependencies": { "@types/node": "^22.10.2", "tsup": "^8.3.5", "typescript": "^5.7.2", "vitest": "^3.0.4" }
+}
