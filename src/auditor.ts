@@ -7,6 +7,45 @@ export interface AuditReport { scannedFiles: number; totalFindings: number; bySe
 
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".venv"]);
 const KNOWN_TYPOSQUATS = new Set(["crossenv", "lodahs", "loadsh", "expresss", "axois", "reqeusts", "react-domm", "babelcli", "mongose"]);
+const TOP_NPM_PACKAGES = [
+  "lodash", "express", "react", "react-dom", "axios", "chalk", "commander", "typescript",
+  "vitest", "eslint", "prettier", "tailwindcss", "prisma", "mongoose", "dotenv",
+  "jsonwebtoken", "bcryptjs", "stripe", "openai", "webpack", "esbuild", "fastify",
+  "graphql", "ioredis", "redis", "mysql2", "sequelize", "drizzle-orm", "dayjs",
+  "moment", "date-fns", "underscore", "ramda", "yargs", "inquirer", "boxen",
+  "minimist", "semver", "debug", "helmet", "multer", "nodemailer", "socket.io",
+  "puppeteer", "playwright", "cheerio", "supertest", "nodemon", "concurrently",
+];
+const TOP_NPM_SET = new Set(TOP_NPM_PACKAGES);
+const SAFE_SIMILAR_PACKAGES = new Set(["lodash-es", "eslint-config", "react-router", "mysql", "bcrypt", "dayjs-plugin", "cross-env"]);
+
+export function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+      prev = temp;
+    }
+  }
+  return dp[n];
+}
+
+export function findTyposquatMatch(pkgName: string): string | null {
+  const lower = pkgName.toLowerCase();
+  if (lower.startsWith("@") || lower.length < 5) return null;
+  if (TOP_NPM_SET.has(lower) || SAFE_SIMILAR_PACKAGES.has(lower)) return null;
+  if (KNOWN_TYPOSQUATS.has(lower)) return lower;
+  for (const popular of TOP_NPM_PACKAGES) {
+    if (Math.abs(lower.length - popular.length) > 1) continue;
+    if (levenshteinDistance(lower, popular) === 1) return popular;
+  }
+  return null;
+}
 
 export function lintPackageJson(content: string, fileLabel = "package.json"): Finding[] {
   const findings: Finding[] = [];
@@ -33,8 +72,16 @@ export function lintPackageJson(content: string, fileLabel = "package.json"): Fi
       if (/^(?:git\+|https?:\/\/|github:)/i.test(ver)) {
         findings.push({ file: fileLabel, line: 1, rule: "DEP002-NON-REGISTRY-URL", severity: "high", message: `Dependency "${dep}" installs directly from external URL "${ver}" bypassing registry integrity checks.`, fix: "Install from the npm registry with a locked package-lock.json integrity hash." });
       }
-      if (KNOWN_TYPOSQUATS.has(dep.toLowerCase())) {
-        findings.push({ file: fileLabel, line: 1, rule: "DEP004-SUSPECTED-TYPOSQUAT", severity: "critical", message: `Dependency "${dep}" matches a known npm typosquatting package name.`, fix: "Verify the exact package spelling and remove immediately if unintended." });
+      const typoTarget = findTyposquatMatch(dep);
+      if (typoTarget) {
+        findings.push({
+          file: fileLabel,
+          line: 1,
+          rule: "DEP004-SUSPECTED-TYPOSQUAT",
+          severity: "critical",
+          message: `Dependency "${dep}" closely resembles popular package "${typoTarget}" (possible npm typosquatting).`,
+          fix: `Verify spelling — did you mean "${typoTarget}"? Remove immediately if unintended.`,
+        });
       }
     }
   }
@@ -65,6 +112,54 @@ if (!pkg.engines) {
   return findings;
 }
 
+export function lintPackageLock(content: string, fileLabel = "package-lock.json"): Finding[] {
+  const findings: Finding[] = [];
+  let lock: { packages?: Record<string, { resolved?: string; integrity?: string; link?: boolean }> };
+  try {
+    lock = JSON.parse(content) as { packages?: Record<string, { resolved?: string; integrity?: string; link?: boolean }> };
+  } catch {
+    return findings;
+  }
+  if (!lock.packages || typeof lock.packages !== "object") return findings;
+
+  for (const [pkgPath, meta] of Object.entries(lock.packages)) {
+    if (!pkgPath || !meta || meta.link) continue;
+    const resolved = meta.resolved;
+    if (typeof resolved === "string") {
+      if (resolved.startsWith("http://")) {
+        findings.push({
+          file: fileLabel,
+          line: 1,
+          rule: "DEP008-LOCKFILE-HTTP-RESOLVED",
+          severity: "critical",
+          message: `Lockfile entry "${pkgPath}" resolves over insecure plaintext HTTP ("${resolved.slice(0, 60)}").`,
+          fix: "Switch to HTTPS registry URLs and regenerate package-lock.json.",
+        });
+      } else if (resolved.startsWith("https://") && !resolved.startsWith("https://registry.npmjs.org/") && !resolved.startsWith("https://registry.yarnpkg.com/")) {
+        findings.push({
+          file: fileLabel,
+          line: 1,
+          rule: "DEP009-LOCKFILE-UNTRUSTED-REGISTRY",
+          severity: "high",
+          message: `Lockfile entry "${pkgPath}" resolves from non-standard registry ("${resolved.slice(0, 70)}").`,
+          fix: "Verify this third-party registry is an authorized internal mirror or remove the dependency.",
+        });
+      }
+      if (!meta.integrity) {
+        findings.push({
+          file: fileLabel,
+          line: 1,
+          rule: "DEP010-LOCKFILE-MISSING-INTEGRITY",
+          severity: "high",
+          message: `Lockfile entry "${pkgPath}" has no cryptographic integrity hash (sha512).`,
+          fix: "Regenerate package-lock.json with a modern npm version so every tarball is hash-verified.",
+        });
+      }
+    }
+  }
+  return findings;
+}
+
 export function buildReport(findings: Finding[], scannedFiles: number): AuditReport {
   const bySeverity: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0 };
   for (const f of findings) bySeverity[f.severity]++;
@@ -82,7 +177,7 @@ export function auditPath(targetPath: string): AuditReport {
         if (SKIP_DIRS.has(e.name)) continue;
         const full = path.join(dir, e.name);
         if (e.isDirectory()) walk(full);
-        else if (e.isFile() && e.name === "package.json") files.push(full);
+        else if (e.isFile() && (e.name === "package.json" || e.name === "package-lock.json")) files.push(full);
       }
     };
     walk(abs);
@@ -90,7 +185,13 @@ export function auditPath(targetPath: string): AuditReport {
   const baseDir = stat.isDirectory() ? abs : path.dirname(abs);
   const findings: Finding[] = [];
   for (const fp of files.sort()) {
-    findings.push(...lintPackageJson(fs.readFileSync(fp, "utf8"), path.relative(baseDir, fp) || path.basename(fp)));
+    const rel = path.relative(baseDir, fp).replace(/\\/g, "/") || path.basename(fp);
+    const raw = fs.readFileSync(fp, "utf8");
+    if (path.basename(fp) === "package-lock.json") {
+      findings.push(...lintPackageLock(raw, rel));
+    } else {
+      findings.push(...lintPackageJson(raw, rel));
+    }
   }
   return buildReport(findings, files.length);
 }
